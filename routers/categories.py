@@ -62,6 +62,13 @@ def update_category(
             detail="分类不存在"
         )
     
+    update_data = category.model_dump(exclude_unset=True)
+    if not update_data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="至少需要提供一个要更新的字段"
+        )
+    
     if category.name and category.name != db_category.name:
         existing_category = db.query(Category).filter(Category.name == category.name).first()
         if existing_category:
@@ -70,7 +77,6 @@ def update_category(
                 detail="分类名称已存在"
             )
     
-    update_data = category.model_dump(exclude_unset=True)
     for key, value in update_data.items():
         setattr(db_category, key, value)
     

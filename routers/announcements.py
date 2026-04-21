@@ -41,7 +41,7 @@ def create_announcement(
     
     return db_announcement
 
-@router.get("/admin", response_model=PaginatedResponse, summary="管理员分页查询公告")
+@router.get("/admin", response_model=PaginatedResponse[AnnouncementResponse], summary="管理员分页查询公告")
 def get_admin_announcements(
     page: int = Query(1, ge=1, description="页码"),
     page_size: int = Query(10, ge=1, le=100, description="每页数量"),
@@ -50,6 +50,14 @@ def get_admin_announcements(
     db: Session = Depends(get_db),
     current_admin: Admin = Depends(get_current_admin)
 ):
+    if category_id:
+        category = db.query(Category).filter(Category.id == category_id).first()
+        if not category:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="分类不存在"
+            )
+    
     query = db.query(Announcement).options(joinedload(Announcement.category))
     
     if category_id:
@@ -72,13 +80,21 @@ def get_admin_announcements(
         items=announcements
     )
 
-@router.get("/", response_model=PaginatedResponse, summary="普通用户查看已发布公告")
+@router.get("/", response_model=PaginatedResponse[AnnouncementResponse], summary="普通用户查看已发布公告")
 def get_public_announcements(
     page: int = Query(1, ge=1, description="页码"),
     page_size: int = Query(10, ge=1, le=100, description="每页数量"),
     category_id: Optional[int] = Query(None, description="分类ID"),
     db: Session = Depends(get_db)
 ):
+    if category_id:
+        category = db.query(Category).filter(Category.id == category_id).first()
+        if not category:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="分类不存在"
+            )
+    
     query = db.query(Announcement).options(
         joinedload(Announcement.category)
     ).filter(
@@ -159,6 +175,13 @@ def update_announcement(
             detail="公告不存在"
         )
     
+    update_data = announcement.model_dump(exclude_unset=True)
+    if not update_data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="至少需要提供一个要更新的字段"
+        )
+    
     if announcement.category_id and announcement.category_id != db_announcement.category_id:
         category = db.query(Category).filter(Category.id == announcement.category_id).first()
         if not category:
@@ -167,7 +190,6 @@ def update_announcement(
                 detail="分类不存在"
             )
     
-    update_data = announcement.model_dump(exclude_unset=True)
     for key, value in update_data.items():
         setattr(db_announcement, key, value)
     

@@ -1,6 +1,8 @@
 from datetime import datetime
-from typing import Optional, List
+from typing import Optional, List, Generic, TypeVar
 from pydantic import BaseModel, Field
+
+T = TypeVar('T')
 
 class AdminLogin(BaseModel):
     username: str = Field(..., min_length=1, max_length=50, description="管理员用户名")
@@ -56,9 +58,13 @@ class AnnouncementResponse(AnnouncementBase):
     class Config:
         from_attributes = True
 
-class PaginatedResponse(BaseModel):
+class PaginatedResponse(BaseModel, Generic[T]):
     total: int
     page: int
     page_size: int
     total_pages: int
-    items: List[AnnouncementResponse]
+    items: List[T]
+
+def validate_update_not_empty(update_data: dict) -> None:
+    if not update_data:
+        raise ValueError("至少需要提供一个要更新的字段")
