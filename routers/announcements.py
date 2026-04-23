@@ -1,13 +1,14 @@
-from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import or_
 from typing import Optional, List
 from math import ceil
+from datetime import datetime
 from database import get_db
 from models import Announcement, Category, Admin
 from schemas import AnnouncementCreate, AnnouncementUpdate, AnnouncementResponse, PaginatedResponse
 from auth import get_current_admin
+from scheduler import schedule_announcement, cancel_scheduled_announcement
 
 router = APIRouter(prefix="/announcements", tags=["公告管理"])
 
@@ -24,26 +25,35 @@ def create_announcement(
             detail="分类不存在"
         )
     
-    if announcement.scheduled_publish_at and announcement.scheduled_publish_at < datetime.utcnow():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="定时发布时间不能早于当前时间"
-        )
+    is_published = announcement.is_published
+    scheduled_publish_at = announcement.scheduled_publish_at
+    
+    if scheduled_publish_at:
+        if scheduled_publish_at <= datetime.utcnow():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="定时发布时间必须晚于当前时间"
+            )
+        is_published = False
     
     db_announcement = Announcement(
         title=announcement.title,
         content=announcement.content,
         category_id=announcement.category_id,
-        is_published=announcement.is_published,
+        is_published=is_published,
         is_public=announcement.is_public,
         is_top=announcement.is_top,
-        scheduled_publish_at=announcement.scheduled_publish_at,
+        view_count=0,
+        scheduled_publish_at=scheduled_publish_at if not is_published else None,
         publisher_id=current_admin.id
     )
     
     db.add(db_announcement)
     db.commit()
     db.refresh(db_announcement)
+    
+    if scheduled_publish_at and not is_published:
+        schedule_announcement(db_announcement.id, scheduled_publish_at)
     
     db_announcement = db.query(Announcement).options(
         joinedload(Announcement.category)
@@ -57,7 +67,6 @@ def get_admin_announcements(
     page_size: int = Query(10, ge=1, le=100, description="每页数量"),
     category_id: Optional[int] = Query(None, description="分类ID"),
     is_published: Optional[bool] = Query(None, description="是否发布"),
-    is_top: Optional[bool] = Query(None, description="是否置顶"),
     keyword: Optional[str] = Query(None, description="搜索关键词（标题或内容）"),
     db: Session = Depends(get_db),
     current_admin: Admin = Depends(get_current_admin)
@@ -76,8 +85,6 @@ def get_admin_announcements(
         query = query.filter(Announcement.category_id == category_id)
     if is_published is not None:
         query = query.filter(Announcement.is_published == is_published)
-    if is_top is not None:
-        query = query.filter(Announcement.is_top == is_top)
     if keyword:
         query = query.filter(
             or_(
@@ -109,7 +116,6 @@ def get_public_announcements(
     page: int = Query(1, ge=1, description="页码"),
     page_size: int = Query(10, ge=1, le=100, description="每页数量"),
     category_id: Optional[int] = Query(None, description="分类ID"),
-    is_top: Optional[bool] = Query(None, description="是否置顶"),
     keyword: Optional[str] = Query(None, description="搜索关键词（标题或内容）"),
     db: Session = Depends(get_db)
 ):
@@ -130,8 +136,6 @@ def get_public_announcements(
     
     if category_id:
         query = query.filter(Announcement.category_id == category_id)
-    if is_top is not None:
-        query = query.filter(Announcement.is_top == is_top)
     if keyword:
         query = query.filter(
             or_(
@@ -232,16 +236,47 @@ def update_announcement(
                 detail="分类不存在"
             )
     
-    if announcement.scheduled_publish_at:
-        if announcement.scheduled_publish_at < datetime.utcnow():
+    scheduled_publish_at = update_data.get('scheduled_publish_at')
+    if scheduled_publish_at:
+        if scheduled_publish_at <= datetime.utcnow():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="定时发布时间不能早于当前时间"
+                detail="定时发布时间必须晚于当前时间"
             )
+        update_data['is_published'] = False
+    elif 'scheduled_publish_at' in update_data and scheduled_publish_at is None:
+        cancel_scheduled_announcement(announcement_id)
     
     for key, value in update_data.items():
         setattr(db_announcement, key, value)
     
+    db.commit()
+    db.refresh(db_announcement)
+    
+    if scheduled_publish_at and not db_announcement.is_published:
+        schedule_announcement(db_announcement.id, scheduled_publish_at)
+    
+    db_announcement = db.query(Announcement).options(
+        joinedload(Announcement.category)
+    ).filter(Announcement.id == db_announcement.id).first()
+    
+    return db_announcement
+
+@router.put("/{announcement_id}/top", response_model=AnnouncementResponse, summary="设置/取消公告置顶")
+def toggle_top(
+    announcement_id: int,
+    is_top: bool = Query(..., description="是否置顶"),
+    db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin)
+):
+    db_announcement = db.query(Announcement).filter(Announcement.id == announcement_id).first()
+    if not db_announcement:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="公告不存在"
+        )
+    
+    db_announcement.is_top = is_top
     db.commit()
     db.refresh(db_announcement)
     
@@ -264,30 +299,9 @@ def delete_announcement(
             detail="公告不存在"
         )
     
+    cancel_scheduled_announcement(announcement_id)
+    
     db.delete(db_announcement)
     db.commit()
     
     return {"message": "公告删除成功"}
-
-@router.put("/{announcement_id}/toggle-top", response_model=AnnouncementResponse, summary="切换公告置顶状态")
-def toggle_announcement_top(
-    announcement_id: int,
-    db: Session = Depends(get_db),
-    current_admin: Admin = Depends(get_current_admin)
-):
-    db_announcement = db.query(Announcement).filter(Announcement.id == announcement_id).first()
-    if not db_announcement:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="公告不存在"
-        )
-    
-    db_announcement.is_top = not db_announcement.is_top
-    db.commit()
-    db.refresh(db_announcement)
-    
-    db_announcement = db.query(Announcement).options(
-        joinedload(Announcement.category)
-    ).filter(Announcement.id == db_announcement.id).first()
-    
-    return db_announcement

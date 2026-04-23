@@ -3,12 +3,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from contextlib import asynccontextmanager
+from datetime import datetime
 from database import engine, Base, SessionLocal
-from models import Admin
+from models import Admin, Announcement
 from auth import get_password_hash
 from config import settings
 from routers import admin, categories, announcements
-from scheduler import start_scheduler, stop_scheduler
+from scheduler import start_scheduler, shutdown_scheduler, schedule_announcement
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -26,14 +27,25 @@ async def lifespan(app: FastAPI):
             db.add(new_admin)
             db.commit()
             print(f"默认管理员已创建: username={settings.DEFAULT_ADMIN_USERNAME}, password={settings.DEFAULT_ADMIN_PASSWORD}")
+        
+        start_scheduler()
+        
+        pending_announcements = db.query(Announcement).filter(
+            Announcement.is_published == False,
+            Announcement.scheduled_publish_at.isnot(None),
+            Announcement.scheduled_publish_at > datetime.utcnow()
+        ).all()
+        
+        for announcement in pending_announcements:
+            schedule_announcement(announcement.id, announcement.scheduled_publish_at)
+        
+        print(f"已加载 {len(pending_announcements)} 个待发布的定时公告")
     finally:
         db.close()
     
-    start_scheduler()
-    
     yield
     
-    stop_scheduler()
+    shutdown_scheduler()
 
 app = FastAPI(
     title="校园公告发布与管理系统",

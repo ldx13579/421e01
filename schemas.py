@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Optional, List, Generic, TypeVar
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 T = TypeVar('T')
 
@@ -40,6 +40,13 @@ class AnnouncementBase(BaseModel):
     is_top: bool = Field(False, description="是否置顶")
     scheduled_publish_at: Optional[datetime] = Field(None, description="定时发布时间")
 
+    @field_validator('scheduled_publish_at')
+    @classmethod
+    def validate_scheduled_time(cls, v: Optional[datetime]) -> Optional[datetime]:
+        if v is not None and v <= datetime.utcnow():
+            raise ValueError("定时发布时间必须晚于当前时间")
+        return v
+
 class AnnouncementCreate(AnnouncementBase):
     pass
 
@@ -52,9 +59,16 @@ class AnnouncementUpdate(BaseModel):
     is_top: Optional[bool] = Field(None, description="是否置顶")
     scheduled_publish_at: Optional[datetime] = Field(None, description="定时发布时间")
 
+    @field_validator('scheduled_publish_at')
+    @classmethod
+    def validate_scheduled_time(cls, v: Optional[datetime]) -> Optional[datetime]:
+        if v is not None and v <= datetime.utcnow():
+            raise ValueError("定时发布时间必须晚于当前时间")
+        return v
+
 class AnnouncementResponse(AnnouncementBase):
     id: int
-    view_count: int = Field(0, description="浏览次数")
+    view_count: int
     publisher_id: int
     created_at: datetime
     updated_at: datetime
