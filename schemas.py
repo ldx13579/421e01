@@ -37,6 +37,8 @@ class AnnouncementBase(BaseModel):
     category_id: int = Field(..., gt=0, description="分类ID")
     is_published: bool = Field(True, description="是否发布")
     is_public: bool = Field(True, description="是否公开")
+    is_top: bool = Field(False, description="是否置顶")
+    scheduled_publish_at: Optional[datetime] = Field(None, description="定时发布时间")
 
 class AnnouncementCreate(AnnouncementBase):
     pass
@@ -47,9 +49,12 @@ class AnnouncementUpdate(BaseModel):
     category_id: Optional[int] = Field(None, gt=0, description="分类ID")
     is_published: Optional[bool] = Field(None, description="是否发布")
     is_public: Optional[bool] = Field(None, description="是否公开")
+    is_top: Optional[bool] = Field(None, description="是否置顶")
+    scheduled_publish_at: Optional[datetime] = Field(None, description="定时发布时间")
 
 class AnnouncementResponse(AnnouncementBase):
     id: int
+    view_count: int = Field(0, description="浏览次数")
     publisher_id: int
     created_at: datetime
     updated_at: datetime

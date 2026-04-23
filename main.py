@@ -8,6 +8,7 @@ from models import Admin
 from auth import get_password_hash
 from config import settings
 from routers import admin, categories, announcements
+from scheduler import start_scheduler, stop_scheduler
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -28,7 +29,11 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
     
+    start_scheduler()
+    
     yield
+    
+    stop_scheduler()
 
 app = FastAPI(
     title="校园公告发布与管理系统",
